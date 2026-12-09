@@ -11,7 +11,7 @@ const FIREBASE_CONFIG = {
   appId: "1:41233961367:web:e6f18b7abf788a247d74d2",
   measurementId: "G-YTFK1WYP50"
 };
-const DOMAIN = "shly.cyou";                       // short links are served by the Cloudflare Worker on this domain
+const DOMAIN = "shlys.cyou";                       // short links are served by the Cloudflare Worker on this domain
 const TURNSTILE_SITE_KEY = "0x4AAAAAAGnR1HNCsgrw2682";
 const BASE = "https://" + DOMAIN + "/";
 
