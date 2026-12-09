@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f1e4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101a15" media="(prefers-color-scheme: dark)">
+<meta name="description" content="shly.cyou - free link shortener with custom names and file-style endings like .m3u8.">
+<title>shly.cyou - Short links that just work</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231f4d3a'/%3E%3Cpath d='M20 42V26M32 46V18M44 40V28' stroke='%23e9e2c4' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./" aria-label="shly home"><span class="logo"><i></i><i></i><i></i></span><span>shly<b>.</b></span></a>
+    <nav class="top-nav" aria-label="Main"><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a></nav>
+    <div class="auth-area">
+      <button class="btn-text" id="loginBtn" type="button">Log in</button>
+      <button class="btn btn-primary btn-sm" id="signupBtn" type="button">Sign up</button>
+      <div class="user-box hidden" id="userBox">
+        <button class="profile-btn" id="profileBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profileMenu" aria-label="Open profile menu">
+          <span class="avatar" id="userAvatar">U</span>
+          <svg class="chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+        </button>
+        <div class="profile-menu hidden" id="profileMenu" role="menu">
+          <div class="pm-head"><span class="avatar lg" id="userAvatarLg">U</span><div class="pm-who"><b>My profile</b><span id="userEmail"></span><i class="pm-badge">MEMBER</i></div></div>
+          <a class="pm-item" href="#recentBox" id="pmRecent" role="menuitem">Recent links</a>
+          <a class="pm-item" href="terms.html" role="menuitem">Terms &amp; Privacy</a>
+          <div class="pm-sep"></div>
+          <button class="pm-item danger" id="logoutBtn" type="button" role="menuitem">Log out</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <span class="badge"><i class="dot"></i> Free link shortener</span>
+    <h1>Short links that <em>just work.</em></h1>
+    <p class="lead">Paste a long URL and get a clean <b>shly.cyou</b> link. Members can pick their own name and file-style endings like <code>.m3u8</code>.</p>
+
+    <div class="card">
+      <form id="shortenForm" novalidate>
+        <label class="lbl" for="longUrl">Paste your long link</label>
+        <div class="field">
+          <input id="longUrl" type="url" inputmode="url" placeholder="https://example.com/long-link" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+          <button type="button" class="chip-btn" id="pasteBtn">Paste</button>
+        </div>
+        <div class="meta"><span>Must start with http:// or https://</span><span id="charCount">0 / 2000</span></div>
+
+        <div class="custom-row">
+          <label class="switch" for="customToggle">
+            <input type="checkbox" id="customToggle">
+            <span class="track"></span>
+            <span class="switch-text"><b>Custom link</b><small>Choose your own name and ending</small></span>
+          </label>
+          <span class="tag">MEMBERS</span>
+        </div>
+
+        <div class="custom-panel hidden" id="customPanel">
+          <label class="lbl" for="customSlug">Link name</label>
+          <div class="slug"><span id="slugPrefix">shly.cyou/</span><input id="customSlug" type="text" maxlength="48" placeholder="your-name" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div class="lbl-row"><span class="lbl">Ending</span><span class="hint">optional</span></div>
+          <div class="chips" id="extPicker">
+            <label><input type="radio" name="ext" value="" checked><span>None</span></label>
+            <label><input type="radio" name="ext" value=".m3u8"><span>.m3u8</span></label>
+            <label><input type="radio" name="ext" value=".ts"><span>.ts</span></label>
+            <label><input type="radio" name="ext" value=".m3u"><span>.m3u</span></label>
+            <label><input type="radio" name="ext" value=".mp4"><span>.mp4</span></label>
+            <label><input type="radio" name="ext" value="other"><span>Other</span></label>
+          </div>
+          <input class="ext-input hidden" id="customExt" type="text" maxlength="7" placeholder=".mkv  (1-6 letters or numbers)" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <p class="preview">Preview: <code id="preview">shly.cyou/your-name</code></p>
+        </div>
+
+        <div id="turnstileBox"></div>
+        <button class="btn btn-primary btn-lg" id="submitBtn" type="submit">Shorten link</button>
+        <p class="msg err hidden" id="formError" role="alert"></p>
+      </form>
+
+      <div class="result hidden" id="resultBox" aria-live="polite">
+        <div class="result-head"><span class="ok-dot">&#10003;</span><div><b>Your link is ready</b><small>Copy it and share anywhere</small></div></div>
+        <a class="result-link" id="resultLink" href="#" target="_blank" rel="noopener"></a>
+        <div class="result-actions">
+          <button type="button" class="btn btn-primary" id="copyBtn">Copy link</button>
+          <a class="btn btn-ghost" id="openBtn" href="#" target="_blank" rel="noopener">Open</a>
+          <button type="button" class="btn btn-ghost hidden" id="shareBtn">Share</button>
+        </div>
+        <button type="button" class="btn-text" id="newBtn">Shorten another link</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="recent wrap hidden" id="recentBox" aria-label="Recent links">
+    <div class="recent-head"><h2>Recent links</h2><button type="button" class="btn-text" id="clearRecent">Clear</button></div>
+    <ul id="recentList"></ul>
+    <p class="hint">Saved only on this device.</p>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <span class="eyebrow">How it works</span>
+      <h2>Three quick steps</h2>
+      <p class="sub">No clutter and no complicated setup.</p>
+      <div class="grid cols3">
+        <article class="tile"><span class="step-n">01</span><h3>Paste your URL</h3><p>Use any http or https link up to 2000 characters.</p></article>
+        <article class="tile"><span class="step-n">02</span><h3>Get a short link</h3><p>You get a random code instantly. Log in to choose your own name.</p></article>
+        <article class="tile"><span class="step-n">03</span><h3>Share it</h3><p>Copy, open or share the link. It redirects straight to your URL.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <span class="eyebrow">Features</span>
+      <h2>Everything you need</h2>
+      <div class="grid cols4">
+        <article class="tile"><div class="ico">&#8645;</div><h3>Real redirects</h3><p>Standard HTTP redirects that browsers, VLC and most IPTV players follow.</p></article>
+        <article class="tile"><div class="ico">&#9998;</div><h3>Custom names</h3><p>Members can pick a short, memorable name for each link.</p></article>
+        <article class="tile"><div class="ico">.ts</div><h3>File-style endings</h3><p>Use .m3u8, .ts, .m3u, .mp4 or type your own ending.</p></article>
+        <article class="tile"><div class="ico">&#9889;</div><h3>Fast edge network</h3><p>Links are resolved at the edge, close to the person opening them.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap">
+      <span class="eyebrow">FAQ</span>
+      <h2>Good to know</h2>
+      <div class="faq">
+        <details><summary>How long can my original URL be?</summary><p>Up to 2000 characters.</p></details>
+        <details><summary>Do I need an account?</summary><p>No. Random short links work without signing in. Custom names and endings need a free account.</p></details>
+        <details><summary>Which endings can I use?</summary><p>None, .m3u8, .ts, .m3u, .mp4, or your own ending of 1 to 6 letters or numbers. Endings that clash with website files (like .js or .html) are not allowed.</p></details>
+        <details><summary>Can I edit or delete a link later?</summary><p>You cannot edit links yourself. Harmful links may be disabled; see Terms to report one.</p></details>
+        <details><summary>Can I use my own domain?</summary><p>No. All links use shly.cyou.</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot"><div class="wrap foot-in"><span>&copy; <span id="year"></span> shly.cyou &middot; Simple links, clear purpose.</span><span><a href="#how">How it works</a> &nbsp; <a href="#faq">FAQ</a> &nbsp; <a href="terms.html">Terms, Privacy &amp; Report</a></span></div></footer>
+
+<div class="modal hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <div class="sheet">
+    <button class="x" id="closeModal" type="button" aria-label="Close">&times;</button>
+    <h2 id="authTitle">Welcome back</h2>
+    <p class="muted" id="authDesc">Log in to create custom short links.</p>
+    <form id="authForm">
+      <label class="lbl" for="email">Email</label>
+      <input class="input" id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+      <label class="lbl" for="password">Password</label>
+      <div class="pw"><input class="input" id="password" type="password" minlength="6" autocomplete="current-password" placeholder="At least 6 characters" required><button type="button" class="pw-toggle" id="togglePw">Show</button></div>
+      <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+      <button class="btn btn-primary btn-lg" id="authSubmit" type="submit">Log in</button>
+      <p class="msg err hidden" id="authError" role="alert"></p>
+      <p class="msg ok hidden" id="authInfo" role="status"></p>
+    </form>
+    <button type="button" class="link-btn center" id="switchAuth">Need an account? Sign up</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+
+// Firebase web config is public by design. Security comes from firestore.rules.
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDB0OtyLFSNMXXxZuK9kGXQl5we4X_1mmI",
+  authDomain: "shortlyurlshorter.firebaseapp.com",
+  projectId: "shortlyurlshorter",
+  storageBucket: "shortlyurlshorter.firebasestorage.app",
+  messagingSenderId: "41233961367",
+  appId: "1:41233961367:web:e6f18b7abf788a247d74d2",
+  measurementId: "G-YTFK1WYP50"
+};
+const DOMAIN = "shly.cyou";
+const TURNSTILE_SITE_KEY = "PASTE_TURNSTILE_SITE_KEY";
+const BASE = "https://" + DOMAIN + "/";   // short links are served by the Cloudflare Worker
+const BLOCKED_EXT = ["css","js","mjs","html","htm","json","md","rules","ico","png","jpg","jpeg","gif","svg","xml","map","txt"];
+const RESERVED = ["index","style","script","config","api","favicon","robots","sitemap","admin","login","signup","www","terms"];
+const RECENT_KEY = "shly_recent_v1";
+const $ = id => document.getElementById(id);
+
+let auth, fbReady = false;
+try {
+  if (!FIREBASE_CONFIG.projectId || !FIREBASE_CONFIG.apiKey) throw new Error("config");
+  const app = initializeApp(FIREBASE_CONFIG); auth = getAuth(app); fbReady = true;
+} catch (e) { console.error("Firebase config problem", e); }
+const loggedIn = () => !!(fbReady && auth.currentUser);
+let pendingCustom = false;
+
+$("year").textContent = new Date().getFullYear();
+$("slugPrefix").textContent = DOMAIN + "/";
+
+/* ---------- small helpers ---------- */
+let toastTimer;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800); }
+function showError(msg) { $("formError").textContent = msg; $("formError").classList.remove("hidden"); }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  try {
+    const t = document.createElement("textarea");
+    t.value = text; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy"); t.remove(); return ok;
+  } catch (e) { return false; }
+}
+const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+function randomCode(n) {
+  const b = new Uint8Array(n); crypto.getRandomValues(b);
+  return Array.from(b, x => ALPHABET[x % ALPHABET.length]).join("");
+}
+
+/* ---------- url box ---------- */
+const longUrl = $("longUrl");
+longUrl.addEventListener("input", () => {
+  const n = longUrl.value.length;
+  $("charCount").textContent = n + " / 2000";
+  $("charCount").classList.toggle("over", n > 2000);
+});
+$("pasteBtn").addEventListener("click", async () => {
+  $("formError").classList.add("hidden");
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text) return showError("Clipboard is empty. Copy a link first.");
+    longUrl.value = text; longUrl.dispatchEvent(new Event("input")); longUrl.focus();
+  } catch (e) {
+    longUrl.focus();
+    showError("Paste is blocked by the browser. Long-press the box and choose Paste.");
+  }
+});
+
+/* ---------- custom link panel ---------- */
+function parseCustom() {
+  let name = $("customSlug").value.trim().toLowerCase().replace(/\s+/g, "-");
+  const choice = document.querySelector('input[name="ext"]:checked').value;
+  let ext = choice === "other" ? $("customExt").value.trim().toLowerCase() : choice;
+  if (ext && ext[0] !== ".") ext = "." + ext;
+  const m = name.match(/\.[a-z0-9]{1,6}$/);   // ending typed straight into the name box
+  if (m) { ext = m[0]; name = name.slice(0, -ext.length); }
+  return { name, ext, choice };
+}
+function updatePreview() { const c = parseCustom(); $("preview").textContent = DOMAIN + "/" + (c.name || "your-name") + c.ext; }
+$("customSlug").addEventListener("input", updatePreview);
+$("customExt").addEventListener("input", updatePreview);
+document.querySelectorAll('input[name="ext"]').forEach(r => r.addEventListener("change", () => {
+  const other = document.querySelector('input[name="ext"]:checked').value === "other";
+  $("customExt").classList.toggle("hidden", !other);
+  if (other) $("customExt").focus();
+  updatePreview();
+}));
+$("customToggle").addEventListener("change", () => {
+  const t = $("customToggle");
+  if (t.checked && !loggedIn()) { t.checked = false; pendingCustom = true; openAuth("login"); return; }
+  $("customPanel").classList.toggle("hidden", !t.checked);
+});
+
+/* ---------- recent links (this device only) ---------- */
+function loadRecent() {
+  try { const a = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); return Array.isArray(a) ? a.filter(x => x && typeof x.short === "string" && typeof x.url === "string") : []; }
+  catch (e) { return []; }
+}
+function saveRecent(a) { try { localStorage.setItem(RECENT_KEY, JSON.stringify(a.slice(0, 10))); } catch (e) {} }
+function addRecent(short, url) { const a = loadRecent().filter(x => x.short !== short); a.unshift({ short: short, url: url, t: Date.now() }); saveRecent(a); renderRecent(); }
+function renderRecent() {
+  const a = loadRecent(), ul = $("recentList");
+  $("recentBox").classList.toggle("hidden", !a.length);
+  ul.textContent = "";
+  a.forEach(item => {
+    const li = document.createElement("li");
+    const main = document.createElement("div"); main.className = "r-main";
+    const link = document.createElement("a"); link.className = "r-short"; link.href = item.short; link.target = "_blank"; link.rel = "noopener"; link.textContent = item.short.replace(/^https?:\/\//, "");
+    const orig = document.createElement("span"); orig.className = "r-url"; orig.textContent = item.url;
+    main.append(link, orig);
+    const copy = document.createElement("button"); copy.type = "button"; copy.className = "r-btn"; copy.textContent = "Copy";
+    copy.addEventListener("click", async () => { toast((await copyText(item.short)) ? "Copied!" : "Copy failed"); });
+    const del = document.createElement("button"); del.type = "button"; del.className = "r-btn"; del.setAttribute("aria-label", "Remove"); del.textContent = "\u00d7";
+    del.addEventListener("click", () => { saveRecent(loadRecent().filter(x => x.short !== item.short)); renderRecent(); });
+    li.append(main, copy, del); ul.appendChild(li);
+  });
+}
+$("clearRecent").addEventListener("click", () => { saveRecent([]); renderRecent(); });
+renderRecent();
+
+/* ---------- shorten ---------- */
+$("shortenForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("formError").classList.add("hidden"); $("resultBox").classList.add("hidden");
+  if (!fbReady) return showError("Site is not configured. Check the Firebase config in script.js.");
+  let original = longUrl.value.trim();
+  if (!original) return showError("Please paste your destination URL.");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(original)) original = "https://" + original;
+  let parsed;
+  try { parsed = new URL(original); } catch (e) { return showError("Enter a valid URL, like https://example.com"); }
+  if (!["http:", "https:"].includes(parsed.protocol)) return showError("Only HTTP and HTTPS links are supported.");
+  if (parsed.hostname === DOMAIN || parsed.hostname === "www." + DOMAIN || parsed.hostname === location.hostname) return showError("You cannot shorten a link to this site.");
+  if (parsed.href.length > 2000) return showError("Your original URL must be 2000 characters or fewer.");
+  longUrl.value = original; longUrl.dispatchEvent(new Event("input"));
+
+  const custom = $("customToggle").checked;
+  if (custom && !loggedIn()) { pendingCustom = true; return openAuth("login"); }
+  const btn = $("submitBtn"); btn.disabled = true; btn.textContent = "Working\u2026";
+  try {
+    let code = "";
+    if (custom) {
+      const c = parseCustom();
+      if (c.choice === "other" && !c.ext) return showError("Type your custom ending, for example .mkv");
+      if (c.ext && !/^\.[a-z0-9]{1,6}$/.test(c.ext)) return showError("Ending must be 1-6 letters or numbers, like .mkv");
+      if (c.ext && BLOCKED_EXT.indexOf(c.ext.slice(1)) !== -1) return showError("The ending " + c.ext + " is not allowed.");
+      if (!/^[a-z0-9_-]{3,40}$/.test(c.name)) return showError("Name must be 3-40 characters: letters, numbers, - or _.");
+      if (RESERVED.indexOf(c.name) !== -1) return showError("That name is reserved.");
+      code = c.name + c.ext;
+    }
+    const turnstileToken = window.turnstile && window.turnstile.getResponse();
+    if (!turnstileToken) return showError("Please wait for the verification box, then try again.");
+    const idToken = loggedIn() ? await auth.currentUser.getIdToken() : "";
+    const res = await fetch(BASE + "api/shorten", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: parsed.href, code, idToken, turnstile: turnstileToken }) });
+    window.turnstile.reset();
+    const data = await res.json();
+    if (!res.ok) return showError(data.error || "Something went wrong.");
+    code = data.code;
+    const short = BASE + code;
+    $("resultLink").textContent = short.replace(/^https?:\/\//, ""); $("resultLink").href = short; $("openBtn").href = short;
+    $("shareBtn").classList.toggle("hidden", !navigator.share);
+    $("copyBtn").textContent = "Copy link";
+    $("resultBox").classList.remove("hidden");
+    $("resultBox").dataset.short = short;
+    $("resultBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    addRecent(short, parsed.href);
+  } catch (err) {
+    console.error(err);
+    showError("Something went wrong. Check your connection and try again.");
+  } finally { btn.disabled = false; btn.textContent = "Shorten link"; }
+});
+$("copyBtn").addEventListener("click", async () => {
+  const ok = await copyText($("resultBox").dataset.short || "");
+  if (ok) { $("copyBtn").textContent = "Copied!"; toast("Link copied"); setTimeout(() => $("copyBtn").textContent = "Copy link", 1600); }
+  else showError("Copy failed. Long-press the link and copy it manually.");
+});
+$("shareBtn").addEventListener("click", async () => { try { await navigator.share({ title: "shly link", url: $("resultBox").dataset.short }); } catch (e) {} });
+$("newBtn").addEventListener("click", () => {
+  $("resultBox").classList.add("hidden"); longUrl.value = ""; longUrl.dispatchEvent(new Event("input")); longUrl.focus();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+/* ---------- auth ---------- */
+const authModal = $("authModal");
+const authErrors = {
+  "auth/email-already-in-use": "An account with this email already exists. Try logging in.",
+  "auth/invalid-credential": "Incorrect email or password.",
+  "auth/invalid-login-credentials": "Incorrect email or password.",
+  "auth/wrong-password": "Incorrect email or password.",
+  "auth/user-not-found": "Incorrect email or password.",
+  "auth/missing-password": "Enter your password.",
+  "auth/missing-email": "Enter your email address.",
+  "auth/weak-password": "Password must be at least 6 characters.",
+  "auth/invalid-email": "Enter a valid email address.",
+  "auth/user-disabled": "This account has been disabled.",
+  "auth/too-many-requests": "Too many attempts. Try again later.",
+  "auth/operation-not-allowed": "Email/Password sign-in is not enabled in Firebase Authentication.",
+  "auth/admin-restricted-operation": "Sign-up is disabled in Firebase Authentication.",
+  "auth/unauthorized-domain": "This domain is not in Firebase Authorized domains.",
+  "auth/network-request-failed": "Network error. Check your connection.",
+  "auth/invalid-api-key": "Firebase config is wrong. Check script.js.",
+  "auth/configuration-not-found": "Turn on Email/Password in Firebase Authentication first."
+};
+const showAuthError = m => { $("authInfo").classList.add("hidden"); $("authError").textContent = m; $("authError").classList.remove("hidden"); };
+const showAuthInfo = m => { $("authError").classList.add("hidden"); $("authInfo").textContent = m; $("authInfo").classList.remove("hidden"); };
+function openAuth(mode) {
+  const signup = mode === "signup";
+  authModal.dataset.mode = mode;
+  $("authTitle").textContent = signup ? "Create your account" : "Welcome back";
+  $("authDesc").textContent = signup ? "Free account. Unlocks custom names and file-style endings." : "Log in to create custom short links.";
+  $("authSubmit").textContent = signup ? "Create account" : "Log in";
+  $("switchAuth").textContent = signup ? "Already have an account? Log in" : "Need an account? Sign up";
+  $("forgotBtn").classList.toggle("hidden", signup);
+  $("password").autocomplete = signup ? "new-password" : "current-password";
+  $("authError").classList.add("hidden"); $("authInfo").classList.add("hidden");
+  authModal.classList.remove("hidden");
+  setTimeout(() => $("email").focus(), 50);
+}
+function closeAuth() { authModal.classList.add("hidden"); pendingCustom = false; }
+$("loginBtn").addEventListener("click", () => openAuth("login"));
+$("signupBtn").addEventListener("click", () => openAuth("signup"));
+$("logoutBtn").addEventListener("click", () => { closeProfile(); if (fbReady) signOut(auth); });
+function closeProfile() { $("profileMenu").classList.add("hidden"); $("profileBtn").setAttribute("aria-expanded", "false"); }
+$("profileBtn").addEventListener("click", e => {
+  e.stopPropagation();
+  const open = $("profileMenu").classList.toggle("hidden") === false;
+  $("profileBtn").setAttribute("aria-expanded", String(open));
+});
+$("pmRecent").addEventListener("click", closeProfile);
+document.addEventListener("click", e => { if (!$("userBox").contains(e.target)) closeProfile(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeProfile(); });
+$("closeModal").addEventListener("click", closeAuth);
+authModal.addEventListener("click", e => { if (e.target === authModal) closeAuth(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !authModal.classList.contains("hidden")) closeAuth(); });
+$("switchAuth").addEventListener("click", () => openAuth(authModal.dataset.mode === "signup" ? "login" : "signup"));
+$("togglePw").addEventListener("click", () => {
+  const p = $("password"), show = p.type === "password";
+  p.type = show ? "text" : "password"; $("togglePw").textContent = show ? "Hide" : "Show";
+});
+$("authForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!fbReady) return showAuthError("Site is not configured. Check the Firebase config in script.js.");
+  const signup = authModal.dataset.mode === "signup";
+  const fn = signup ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
+  const b = $("authSubmit"); b.disabled = true; $("authError").classList.add("hidden"); $("authInfo").classList.add("hidden");
+  try {
+    await fn(auth, $("email").value.trim(), $("password").value);
+    authModal.classList.add("hidden"); $("authForm").reset();
+    $("password").type = "password"; $("togglePw").textContent = "Show";
+    toast(signup ? "Account created" : "Logged in");
+  } catch (err) { console.error(err); showAuthError(authErrors[err.code] || ("Could not sign in. " + (err.code || "Try again."))); }
+  finally { b.disabled = false; }
+});
+$("forgotBtn").addEventListener("click", async () => {
+  if (!fbReady) return showAuthError("Site is not configured.");
+  const email = $("email").value.trim();
+  if (!email) return showAuthError("Type your email above, then tap Forgot password.");
+  try { await sendPasswordResetEmail(auth, email); showAuthInfo("Reset email sent. Check your inbox and spam folder."); }
+  catch (err) { showAuthError(authErrors[err.code] || "Could not send reset email. Try again."); }
+});
+function renderAuth() {
+  const on = loggedIn();
+  $("loginBtn").classList.toggle("hidden", on); $("signupBtn").classList.toggle("hidden", on);
+  $("userBox").classList.toggle("hidden", !on);
+  if (on) {
+    const em = auth.currentUser.email || "";
+    $("userEmail").textContent = em; $("userAvatar").textContent = $("userAvatarLg").textContent = (em[0] || "U").toUpperCase();
+    if (pendingCustom) { pendingCustom = false; $("customToggle").checked = true; $("customPanel").classList.remove("hidden"); }
+  } else { closeProfile(); $("customToggle").checked = false; $("customPanel").classList.add("hidden"); }
+}
+if (fbReady) onAuthStateChanged(auth, renderAuth);
+
+/* ---------- Turnstile ---------- */
+window.onTurnstileLoad = () => window.turnstile.render("#turnstileBox", { sitekey: TURNSTILE_SITE_KEY });
+const ts = document.createElement("script");
+ts.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad&render=explicit";
+document.head.appendChild(ts);
