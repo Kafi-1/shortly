@@ -12,7 +12,7 @@ const FIREBASE_CONFIG = {
   measurementId: "G-YTFK1WYP50"
 };
 const DOMAIN = "shly.cyou";                       // short links are served by the Cloudflare Worker on this domain
-const TURNSTILE_SITE_KEY = "PASTE_TURNSTILE_SITE_KEY";
+const TURNSTILE_SITE_KEY = "0x4AAAAAAGnR1HNCsgrw2682";
 const BASE = "https://" + DOMAIN + "/";
 
 let auth, fbReady = false;
