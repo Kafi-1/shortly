@@ -149,12 +149,15 @@ $("shortenForm").addEventListener("submit", async event => {
       if (RESERVED.indexOf(c.name) !== -1) return showError("That name is reserved.");
       code = c.name + c.ext;
     }
-    const turnstileToken = window.turnstile && window.turnstile.getResponse();
-    if (!turnstileToken) return showError("Please wait for the verification box, then try again.");
+    const turnstileToken = turnstileTokenValue || (window.turnstile && turnstileWidgetId !== null
+      ? window.turnstile.getResponse(turnstileWidgetId)
+      : "");
+    if (!turnstileToken) return showError("Please complete the Cloudflare verification, then try again.");
     const idToken = loggedIn() ? await auth.currentUser.getIdToken() : "";
     const res = await fetch(BASE + "api/shorten", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: parsed.href, code, idToken, turnstile: turnstileToken }) });
-    window.turnstile.reset();
+    if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId);
+    turnstileTokenValue = "";
     let data = {}; try { data = await res.json(); } catch (e) {}
     if (!res.ok) return showError(data.error || "Something went wrong.");
     const short = BASE + data.code;
@@ -287,7 +290,21 @@ function renderAuth() {
 if (fbReady) onAuthStateChanged(auth, renderAuth);
 
 /* ---------- Turnstile ---------- */
-window.onTurnstileLoad = () => window.turnstile.render("#turnstileBox", { sitekey: TURNSTILE_SITE_KEY });
+let turnstileWidgetId = null;
+let turnstileTokenValue = "";
+
+window.onTurnstileLoad = () => {
+  if (!window.turnstile || turnstileWidgetId !== null) return;
+  turnstileWidgetId = window.turnstile.render("#turnstileBox", {
+    sitekey: TURNSTILE_SITE_KEY,
+    callback: token => { turnstileTokenValue = token || ""; },
+    "expired-callback": () => { turnstileTokenValue = ""; },
+    "error-callback": () => { turnstileTokenValue = ""; }
+  });
+};
+
 const ts = document.createElement("script");
 ts.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad&render=explicit";
+ts.async = true;
+ts.defer = true;
 document.head.appendChild(ts);
