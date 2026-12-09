@@ -159,7 +159,12 @@ $("shortenForm").addEventListener("submit", async event => {
     if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId);
     turnstileTokenValue = "";
     let data = {}; try { data = await res.json(); } catch (e) {}
-    if (!res.ok) return showError(data.error || "Something went wrong.");
+    if (!res.ok) {
+      const codes = Array.isArray(data.codes) && data.codes.length
+        ? " (" + data.codes.join(", ") + ")"
+        : "";
+      return showError((data.error || "Something went wrong.") + codes);
+    }
     const short = BASE + data.code;
     $("resultLink").textContent = short.replace(/^https?:\/\//, ""); $("resultLink").href = short; $("openBtn").href = short;
     $("resultBox").dataset.short = short;
